@@ -1566,6 +1566,10 @@ public:
   /// - () throws(any Error) -> () becomes () -> (@error any Error),
   ///
   /// *not* () -> (@error_indirect Never) or () -> (@error_indirect any Error).
+  ///
+  /// When the pattern throws an existential error, such as untyped `throws`,
+  /// the substituted error type is that existential, so a concrete error
+  /// type thrown by the substituted function is erased.
   std::optional<std::pair<AbstractionPattern, CanType>>
   getFunctionThrownErrorType(CanAnyFunctionType substFnInterfaceType) const;
 

@@ -1443,6 +1443,15 @@ AbstractionPattern::getFunctionThrownErrorType(
                           (*substErrorType)->getCanonicalType());
   }
 
+  // If the abstraction pattern asks for an existential error, that becomes
+  // the thrown error of the abstracted function. Any concrete error type
+  // thrown by the concrete function will be type erased.
+  if (!optOrigErrorType->isTypeParameterOrOpaqueArchetype() &&
+      !optOrigErrorType->isTuple() &&
+      optOrigErrorType->getType()->isExistentialType()) {
+    substErrorType = optOrigErrorType->getType();
+  }
+
   if (!substErrorType) {
     substErrorType = optOrigErrorType->getEffectiveThrownErrorType();
   }
