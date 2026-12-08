@@ -1385,7 +1385,15 @@ static void emitCaptureArguments(SILGenFunction &SGF,
     fArg->setClosureCapture(true);
     fArg->setNoImplicitCopy(isNoImplicitCopy && !useWrapper);
 
-    ManagedValue val = ManagedValue::forBorrowedRValue(fArg);
+    // An escaping closure whose call consumes it may receive a copyable
+    // capture owned (see isOwnedCopyableCapture()); the body then destroys it,
+    // unless the optimizer forwards it into a consuming use.
+    auto fnConv = SGF.F.getConventions();
+    bool isOwned =
+        fnConv.getParamInfoForSILArg(fArg->getIndex()).isConsumedInCallee() &&
+        !fArg->getType().isMoveOnly();
+    ManagedValue val = isOwned ? SGF.emitManagedRValueWithCleanup(fArg)
+                               : ManagedValue::forBorrowedRValue(fArg);
 
     // If the original variable was settable, then Sema will have treated the
     // VarDecl as an lvalue, even in the closure's use.  As such, we need to

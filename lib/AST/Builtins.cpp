@@ -1914,6 +1914,12 @@ static ValueDecl *getExtractFunctionIsolation(ASTContext &ctx, Identifier id) {
                             _optional(_existential(_actor)));
 }
 
+static ValueDecl *getIsTrappingOnceClosure(ASTContext &ctx, Identifier id) {
+  // <T: ~Copyable> (borrowing T) -> Int1
+  return getBuiltinFunction(ctx, id, _thin, _generics(_unrestricted),
+                            _parameters(_typeparam(0)), _int(1));
+}
+
 static ValueDecl *getTargetOSVersionAtLeast(ASTContext &Context,
                                             Identifier Id) {
   auto int32Type = BuiltinIntegerType::get(32, Context);
@@ -3875,6 +3881,9 @@ ValueDecl *swift::getBuiltinValueDecl(ASTContext &Context, Identifier Id) {
 
   case BuiltinValueKind::ExtractFunctionIsolation:
     return getExtractFunctionIsolation(Context, Id);
+
+  case BuiltinValueKind::IsTrappingOnceClosure:
+    return getIsTrappingOnceClosure(Context, Id);
 
   case BuiltinValueKind::PoundAssert:
     return getPoundAssert(Context, Id);

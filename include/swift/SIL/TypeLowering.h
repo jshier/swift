@@ -519,6 +519,26 @@ struct SILConstantInfo {
 /// storing it in a box.
 bool isNoncopyableBoundAsValue(const VarDecl *var);
 
+/// Experimental: whether an exactly-once closure may adopt a single captured
+/// reference as its context. Destroying an exactly-once function value then
+/// traps where it's destroyed, and withoutActuallyDeiniting(_:do:) wraps the
+/// value in a thunk whose context owns it, so that dropping the result still
+/// traps. Off by default, which keeps the conversion free; set
+/// SWIFT_ONCE_ENABLE_SINGLE_CONTEXT to enable.
+bool isExactlyOnceSingleContextEnabled();
+
+/// Experimental, with isExactlyOnceSingleContextEnabled(): whether
+/// withoutActuallyDeiniting(_:do:) checks at run time whether the value's
+/// context already traps when destroyed (every context but an adopted
+/// capture), and converts such values for free, wrapping only the others. On
+/// by default; set SWIFT_ONCE_DISABLE_CONVERSION_CHECK to always wrap.
+bool isExactlyOnceConversionCheckEnabled();
+
+/// Experimental: whether an escaping closure whose call consumes it receives
+/// its copyable captures owned, so that its body can consume them without a
+/// copy. Set SWIFT_ONCE_DISABLE_OWNED_CAPTURES to disable.
+bool isCalledOnceOwnedCaptureEnabled();
+
 /// Different ways in which a function can capture context.
 enum class CaptureKind {
   /// A local value captured as a mutable box.

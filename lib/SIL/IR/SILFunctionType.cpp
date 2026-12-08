@@ -2428,6 +2428,38 @@ void updateResultTypeForForeignInfo(
   llvm_unreachable("unhandled kind");
 }
 
+/// Whether a closure receives the copyable capture \p varDecl owned. The
+/// context of an escaping closure whose call consumes it owns its captures and
+/// gives them up when called, so passing them owned lets the body consume one,
+/// such as by passing it to a `consuming` parameter, without a copy. A capture
+/// that the body only borrows is destroyed at the end of the body instead of
+/// after the call, which costs the same.
+static bool isOwnedCopyableCapture(SILDeclRef function,
+                                   const CapturedValue &capture,
+                                   VarDecl *varDecl, Type contextualType) {
+  if (!Lowering::isCalledOnceOwnedCaptureEnabled() || !varDecl ||
+      capture.isNoEscape() || function.isAsyncLetClosure)
+    return false;
+  auto *closure = function.getAbstractClosureExpr();
+  if (!closure || !closure->isCallConsuming())
+    return false;
+  auto *fnTy = closure->getType()->getAs<AnyFunctionType>();
+  if (!fnTy || fnTy->isNoEscape() || varDecl->isNoImplicitCopy())
+    return false;
+  if (auto *param = dyn_cast<ParamDecl>(varDecl)) {
+    switch (param->getSpecifier()) {
+    case ParamSpecifier::Borrowing:
+    case ParamSpecifier::Consuming:
+      return false;
+    default:
+      break;
+    }
+  }
+  // Ask the contextual type: the lowered type is written in terms of the
+  // closure's generic signature, whose parameters can't be asked directly.
+  return !contextualType->isNoncopyable();
+}
+
 /// Captured values become SIL function parameters in this function.
 static void
 lowerCaptureContextParameters(TypeConverter &TC, SILDeclRef function,
@@ -2550,6 +2582,8 @@ lowerCaptureContextParameters(TypeConverter &TC, SILDeclRef function,
       assert (!loweredTL.isAddressOnly());
       if (loweredTL.isTrivial()) {
         convention = ParameterConvention::Direct_Unowned;
+      } else if (isOwnedCopyableCapture(function, capture, varDecl, type)) {
+        convention = ParameterConvention::Direct_Owned;
       } else {
         convention = ParameterConvention::Direct_Guaranteed;
       }

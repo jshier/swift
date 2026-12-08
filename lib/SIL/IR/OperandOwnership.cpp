@@ -1050,6 +1050,9 @@ BUILTIN_OPERAND_OWNERSHIP(ForwardingConsume, COWBufferForReading)
 // This should actually never be seen in SIL
 BUILTIN_OPERAND_OWNERSHIP(GuaranteedForwarding, ExtractFunctionIsolation)
 
+// Reads the header of the function's context.
+BUILTIN_OPERAND_OWNERSHIP(InstantaneousUse, IsTrappingOnceClosure)
+
 static OperandOwnership
 visitAnyFlowSensitiveSelfIsolation(BuiltinInst *bi) {
   // In potentially-delegating initializers, the operand will be the

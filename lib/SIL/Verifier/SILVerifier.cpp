@@ -2735,9 +2735,16 @@ public:
         bool isBorrowedCapture = substConv.getSILArgumentConvention(argIdx)
                                      .isGuaranteedConventionInCaller() &&
                                  (PAI->isOnStack() || isNonEscapingInRawSIL());
+        // A thunk formed by withoutActuallyDeiniting(_:do:) owns the
+        // exactly-once value it wraps; destroying the value traps, which is
+        // what dropping the thunk must do.
+        bool isWithoutActuallyDeinitingThunk =
+            Lowering::isExactlyOnceSingleContextEnabled() &&
+            PAI->getCalleeFunction() && PAI->getCalleeFunction()->isThunk();
         require(
             p.value()->getType().isAddress() || !argFnTy->isNondeinitable() ||
-                PAI->getFunctionType()->isNondeinitable() || isBorrowedCapture,
+                PAI->getFunctionType()->isNondeinitable() ||
+                isBorrowedCapture || isWithoutActuallyDeinitingThunk,
             "only a nondeinitable closure can capture a nondeinitable "
             "function value");
       }

@@ -213,6 +213,14 @@ void irgen::emitBuiltinCall(IRGenFunction &IGF, const BuiltinInfo &Builtin,
     return;
   }
 
+  case BuiltinValueKind::IsTrappingOnceClosure: {
+    // A thick function explodes to its function pointer and its context, last.
+    auto values = args.claimAll();
+    assert(values.size() == 2 && "expected a thick function");
+    out.add(emitIsTrappingOnceClosureContext(IGF, values.back()));
+    return;
+  }
+
   // These builtins don't care about their argument:
   case BuiltinValueKind::Sizeof: {
     (void)args.claimAll();

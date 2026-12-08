@@ -1370,6 +1370,7 @@ Added: _swift_dynamicCastTest
 
 // Crash when an exactly-once closure is destroyed without being called.
 Added: _swift_onceClosureDestroyedError
+Added: _swift_exactlyOnceClosureDestructor
 
 // Prespecialized tuple metadata witness tables
 Added: _swift_tupleWitnesses_nonpod_inline

@@ -1373,6 +1373,7 @@ Added: _swift_dynamicCastTest
 
 // Crash when an exactly-once closure is destroyed without being called.
 Added: _swift_onceClosureDestroyedError
+Added: _swift_exactlyOnceClosureDestructor
 
 // Setter for typed willThrow hook.
 Added: __swift_setWillThrowTypedHandler

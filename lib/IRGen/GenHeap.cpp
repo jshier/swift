@@ -20,6 +20,7 @@
 #include "llvm/IR/Function.h"
 #include "llvm/IR/GlobalVariable.h"
 #include "llvm/IR/Intrinsics.h"
+#include "llvm/IR/Module.h"
 #include "llvm/Support/Compiler.h"
 #include "llvm/Support/ErrorHandling.h"
 #include "llvm/Support/SipHash.h"
@@ -541,6 +542,70 @@ static void emitExactlyOnceClosureDestroyedTrap(IRGenFunction &IGF,
                /*EmitUnreachable=*/true);
 }
 
+bool irgen::isExactlyOnceSingleContextEnabled() {
+  static const bool enabled = ::getenv("SWIFT_ONCE_ENABLE_SINGLE_CONTEXT");
+  return enabled;
+}
+
+void irgen::emitExactlyOnceFunctionDestroyedTrap(IRGenFunction &IGF,
+                                                 llvm::Value *context) {
+  auto &IGM = IGF.IGM;
+  if (!IGM.Context.LangOpts.hasFeature(Feature::Embedded) &&
+      IGM.isOnceClosureDestroyedErrorFeatureAvailable()) {
+    if (context->getType() != IGM.RefCountedPtrTy)
+      context = IGF.Builder.CreateBitCast(context, IGM.RefCountedPtrTy);
+    auto call = IGF.Builder.CreateCall(
+        IGM.getOnceClosureDestroyedErrorFunctionPointer(), {context});
+    call->setDoesNotThrow();
+    call->setDoesNotReturn();
+    return;
+  }
+  IGF.emitTrap("Exactly-once closure was destroyed without being called",
+               /*EmitUnreachable=*/false);
+}
+
+llvm::Value *irgen::emitIsTrappingOnceClosureContext(IRGenFunction &IGF,
+                                                     llvm::Value *context) {
+  auto &IGM = IGF.IGM;
+  // Answering false only costs a wrapper: do so where the header can't be read
+  // the same way, or where a signed destructor would need authenticating.
+  if (IGM.Context.LangOpts.hasFeature(Feature::Embedded) ||
+      IGM.getOptions().PointerAuth.HeapDestructors)
+    return llvm::ConstantInt::getFalse(IGM.getLLVMContext());
+
+  // Contexts made by this module use getExactlyOnceClosureDestructor(); with
+  // the runtime's destructor, so do those of other modules.
+  auto *trappingDtor = IGM.getExactlyOnceClosureDestructor();
+
+  auto *entryBB = IGF.Builder.GetInsertBlock();
+  auto *loadBB = IGF.createBasicBlock("once.context.check");
+  auto *contBB = IGF.createBasicBlock("once.context.checked");
+  if (context->getType() != IGM.PtrTy)
+    context = IGF.Builder.CreateBitCast(context, IGM.PtrTy);
+  auto *isNull = IGF.Builder.CreateICmpEQ(
+      context, llvm::ConstantPointerNull::get(IGM.PtrTy));
+  IGF.Builder.CreateCondBr(isNull, contBB, loadBB);
+
+  // A Swift heap object starts with its metadata, and every heap metadata is
+  // preceded by its value witness table and, before that, its destructor.
+  IGF.Builder.emitBlock(loadBB);
+  llvm::Value *metadata = IGF.Builder.CreateLoad(
+      Address(context, IGM.PtrTy, IGM.getPointerAlignment()));
+  auto *dtorSlot = IGF.Builder.CreateInBoundsGEP(
+      IGM.PtrTy, metadata, llvm::ConstantInt::getSigned(IGM.Int32Ty, -2));
+  llvm::Value *dtor = IGF.Builder.CreateLoad(
+      Address(dtorSlot, IGM.PtrTy, IGM.getPointerAlignment()));
+  auto *isTrapping = IGF.Builder.CreateICmpEQ(dtor, trappingDtor);
+  auto *checkedBB = IGF.Builder.GetInsertBlock();
+  IGF.Builder.CreateBr(contBB);
+
+  IGF.Builder.emitBlock(contBB);
+  auto *phi = IGF.Builder.CreatePHI(IGM.Int1Ty, 2);
+  phi->addIncoming(llvm::ConstantInt::getFalse(IGM.getLLVMContext()), entryBB);
+  phi->addIncoming(isTrapping, checkedBB);
+  return phi;
+}
+
 /// Returns the destructor that the context of every exactly-once closure in
 /// this module has. Reaching this destructor indicates that the exactly-once
 /// closure was dropped instead of called, violating its execution semantics.
@@ -550,6 +615,22 @@ static void emitExactlyOnceClosureDestroyedTrap(IRGenFunction &IGF,
 llvm::Function *IRGenModule::getExactlyOnceClosureDestructor() {
   if (ExactlyOnceClosureDestructor)
     return ExactlyOnceClosureDestructor;
+
+  // When the runtime has one, every module shares its destructor, so that
+  // emitIsTrappingOnceClosureContext() recognizes contexts that other modules
+  // made.
+  if (isExactlyOnceSingleContextEnabled() &&
+      !Context.LangOpts.hasFeature(Feature::Embedded) &&
+      isOnceClosureDestroyedErrorFeatureAvailable()) {
+    auto *fn = llvm::cast<llvm::Function>(
+        Module
+            .getOrInsertFunction("swift_exactlyOnceClosureDestructor",
+                                 DeallocatingDtorTy)
+            .getCallee());
+    fn->setCallingConv(SwiftCC);
+    ExactlyOnceClosureDestructor = fn;
+    return fn;
+  }
 
   llvm::Function *fn = llvm::Function::Create(
       DeallocatingDtorTy, llvm::Function::InternalLinkage,

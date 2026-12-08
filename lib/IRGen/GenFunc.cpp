@@ -331,9 +331,12 @@ namespace {
     *buildTypeLayoutEntry(IRGenModule &IGM,
                           SILType T,
                           bool useStructLayouts) const override {
-      // A scalar entry would release the context instead of destroying it.
+      // A scalar entry would release the context instead of destroying it, or,
+      // for an exactly-once function, instead of trapping.
       if (!useStructLayouts ||
-          isClosureContextDestroyedDirectly(IGM, FormalType)) {
+          isClosureContextDestroyedDirectly(IGM, FormalType) ||
+          (FormalType->isNondeinitable() &&
+           isExactlyOnceSingleContextEnabled())) {
         return IGM.typeLayoutCache.getOrCreateTypeInfoBasedEntry(*this, T);
       } else if (isTriviallyDestroyable(ResilienceExpansion::Maximal)) {
         return IGM.typeLayoutCache.getOrCreateScalarEntry(*this, T,
@@ -396,6 +399,14 @@ namespace {
           emitDestroyEmbeddedNoncopyableClosureContext(IGF, data);
           return;
         }
+        // An exactly-once function can only be destroyed by a program that
+        // drops it (through withoutActuallyDeiniting). Its context may be a
+        // capture it adopted, whose release wouldn't trap, so trap here.
+        if (FormalType->isNondeinitable() &&
+            isExactlyOnceSingleContextEnabled()) {
+          emitExactlyOnceFunctionDestroyedTrap(IGF, data);
+          return;
+        }
         if (!atomicity) atomicity = IGF.getDefaultAtomicity();
         IGF.emitNativeStrongRelease(data, *atomicity);
       }
@@ -408,6 +419,11 @@ namespace {
         llvm::Value *oldContext = IGF.Builder.CreateLoad(dataAddr);
         IGF.Builder.CreateStore(context, dataAddr);
         emitDestroyEmbeddedNoncopyableClosureContext(IGF, oldContext);
+      } else if (FormalType->isNondeinitable() &&
+                 isExactlyOnceSingleContextEnabled()) {
+        llvm::Value *oldContext = IGF.Builder.CreateLoad(dataAddr);
+        IGF.Builder.CreateStore(context, dataAddr);
+        emitExactlyOnceFunctionDestroyedTrap(IGF, oldContext);
       } else {
         IGF.emitNativeStrongAssign(context, dataAddr);
       }
@@ -1916,7 +1932,10 @@ void destroyClosureContext(IRGenModule &IGM, IRGenFunction &forwarder,
                            const llvm::BitVector &unownedFields,
                            bool contextIsOnStack, bool trapsOnDestroy) {
   if (!layout) {
-    assert(!trapsOnDestroy && "trapping contexts always have a layout");
+    // A single captured pointer adopted as the context of an exactly-once
+    // closure is released like any other capture.
+    assert((!trapsOnDestroy || isExactlyOnceSingleContextEnabled()) &&
+           "trapping contexts always have a layout");
     forwarder.emitNativeStrongRelease(rawContextPtr,
                                       forwarder.getDefaultAtomicity());
     return;
@@ -2090,6 +2109,11 @@ static llvm::Value *emitPartialApplicationForwarder(
   case ParameterConvention::Pack_Inout:
     llvm_unreachable("indirect or pack callables not supported");
   }
+
+  // A non-escaping closure whose context is a single captured pointer only
+  // borrows it, so consuming the closure doesn't consume the pointer.
+  if (!layout && outType->isNoEscape())
+    consumesContext = false;
 
   // Lower the captured arguments in the original function's generic context.
   GenericContextScope scope(IGM, origType->getInvocationGenericSignature());
@@ -2644,9 +2668,12 @@ std::optional<StackAddress> irgen::emitFunctionPartialApplication(
         outType->isNoEscape() &&
         (param.getConvention() == ParameterConvention::Direct_Guaranteed ||
          param.getConvention() == ParameterConvention::Direct_Unowned);
+    // An exactly-once closure is never destroyed, only called, so a borrowed
+    // single capture can be its context: the forwarder doesn't release it.
     if (isBorrowed) {
       borrowedFields.push_back(argConventions.size());
-      if (outType->isNoncopyable())
+      if (outType->isNoncopyable() &&
+          !(outType->isNondeinitable() && isExactlyOnceSingleContextEnabled()))
         hasSingleSwiftRefcountedContext = No;
     }
 
@@ -2764,12 +2791,13 @@ std::optional<StackAddress> irgen::emitFunctionPartialApplication(
     }
   }
 
-  // A nondeinitable closure always gets a context of its own so that its
-  // destructor can trap when the closure is dropped. That means it can't take
-  // advantage of the single ref-counted object optimization. Neither can a
-  // noncopyable closure in Embedded Swift, which is dropped by calling the
-  // destructor of its context directly.
-  if (outType->isNondeinitable() ||
+  // A nondeinitable closure gets a context of its own, whose destructor traps
+  // when the closure is dropped, unless destroying the function value traps
+  // instead (isExactlyOnceSingleContextEnabled()). Then it can take advantage of
+  // the single ref-counted object optimization like any other closure. A
+  // noncopyable closure in Embedded Swift can't, since it's dropped by calling
+  // the destructor of its context directly.
+  if ((outType->isNondeinitable() && !isExactlyOnceSingleContextEnabled()) ||
       isClosureContextDestroyedDirectly(IGF.IGM, outType))
     hasSingleSwiftRefcountedContext = No;
 

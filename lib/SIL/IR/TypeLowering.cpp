@@ -138,6 +138,21 @@ bool Lowering::isNoncopyableBoundAsValue(const VarDecl *var) {
       ->hasCalledAtMostOnceSemantics();
 }
 
+bool Lowering::isExactlyOnceSingleContextEnabled() {
+  static const bool enabled = ::getenv("SWIFT_ONCE_ENABLE_SINGLE_CONTEXT");
+  return enabled;
+}
+
+bool Lowering::isExactlyOnceConversionCheckEnabled() {
+  static const bool enabled = !::getenv("SWIFT_ONCE_DISABLE_CONVERSION_CHECK");
+  return enabled;
+}
+
+bool Lowering::isCalledOnceOwnedCaptureEnabled() {
+  static const bool enabled = !::getenv("SWIFT_ONCE_DISABLE_OWNED_CAPTURES");
+  return enabled;
+}
+
 CaptureKind
 TypeConverter::getDeclCaptureKind(CapturedValue capture,
                                   TypeExpansionContext expansion) {
@@ -5620,6 +5635,13 @@ TypeConverter::checkFunctionForABIDifferences(SILModule &M,
   if (fnTy1->getExtInfo().hasContext() &&
       ((fnTy2->isNoncopyable() && !fnTy1->isNoncopyable()) ||
        (fnTy2->isNondeinitable() && !fnTy1->isNondeinitable())))
+    return ABIDifference::NeedsThunk;
+
+  // An exactly-once function's context may be a capture it adopted, whose
+  // release doesn't trap, so dropping its exactly-once guarantee wraps it in a
+  // thunk whose context owns it, and whose destruction therefore traps.
+  if (fnTy1->getExtInfo().hasContext() && fnTy1->isNondeinitable() &&
+      !fnTy2->isNondeinitable() && isExactlyOnceSingleContextEnabled())
     return ABIDifference::NeedsThunk;
 
   if (fnTy1->getParameters().size() != fnTy2->getParameters().size())

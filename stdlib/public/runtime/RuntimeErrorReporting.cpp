@@ -470,6 +470,14 @@ swift_onceClosureDestroyedError(HeapObject *context) {
                     "being called\n");
 }
 
+// The destructor of the contexts of exactly-once closures: reaching it means
+// the closure was destroyed instead of called. Sharing one definition lets
+// code recognize such a context whichever module made it.
+SWIFT_CC(swift) SWIFT_RUNTIME_EXPORT SWIFT_NORETURN void
+swift_exactlyOnceClosureDestructor(SWIFT_CONTEXT HeapObject *context) {
+  swift_onceClosureDestroyedError(context);
+}
+
 // Crash due to a retain count overflow.
 // FIXME: can't pass the object's address from InlineRefCounts without hacks
 void swift::swift_abortRetainOverflow() {

@@ -4348,6 +4348,8 @@ static OpaqueBuiltinKind classifyOpaqueBuiltin(BuiltinInst *bi) {
   // SILGen lowers these to other instructions.
   case BuiltinValueKind::DistributedActorAsAnyActor:
   case BuiltinValueKind::ExtractFunctionIsolation:
+  // Its operand is a function value, which is always loadable.
+  case BuiltinValueKind::IsTrappingOnceClosure:
   // SILGen only emits this with an address operand.
   case BuiltinValueKind::TSanInoutAccess:
     return OpaqueBuiltinKind::NeverOpaque;

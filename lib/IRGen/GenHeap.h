@@ -251,6 +251,26 @@ bool isClosureContextDestroyedDirectly(IRGenModule &IGM,
 void emitDestroyEmbeddedNoncopyableClosureContext(IRGenFunction &IGF,
                                                   llvm::Value *context);
 
+/// Returns true if an exactly-once closure may adopt a single reference-counted
+/// capture as its context, like any other closure. Destroying an exactly-once
+/// function value then traps where the value is destroyed (see
+/// emitExactlyOnceFunctionDestroyedTrap()) rather than in the destructor of a
+/// context of its own. Off by default; set SWIFT_ONCE_ENABLE_SINGLE_CONTEXT to
+/// enable.
+bool isExactlyOnceSingleContextEnabled();
+
+/// Emit a call that terminates the program because an exactly-once function
+/// value is being destroyed instead of called. Unlike a context's destructor,
+/// this is emitted inline, so it doesn't end the current basic block.
+void emitExactlyOnceFunctionDestroyedTrap(IRGenFunction &IGF,
+                                          llvm::Value *context);
+
+/// Emit a check of whether a closure context's destructor is the one exactly-
+/// once closure contexts share, so that destroying the context traps. Returns
+/// an i1. A null context, or one whose destructor can't be compared, doesn't.
+llvm::Value *emitIsTrappingOnceClosureContext(IRGenFunction &IGF,
+                                              llvm::Value *context);
+
 /// What isa-encoding mechanism does a type use?
 IsaEncoding getIsaEncodingForType(IRGenModule &IGM, CanType type);
 

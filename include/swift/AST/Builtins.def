@@ -1336,6 +1336,15 @@ BUILTIN_MISC_OPERATION_WITH_SILGEN(BuildMainActorExecutorRef,
 BUILTIN_MISC_OPERATION_WITH_SILGEN(ExtractFunctionIsolation,
                                    "extractFunctionIsolation", "", Special)
 
+/// isTrappingOnceClosure: <T>(_: T) -> Builtin.Int1
+///
+/// Returns true if the value, which must be a thick function, has a context
+/// whose destructor is the one shared by exactly-once closure contexts, so that
+/// destroying the value without calling it traps. Experimental: lets
+/// withoutActuallyDeiniting(_:do:) skip wrapping such a function.
+BUILTIN_MISC_OPERATION(IsTrappingOnceClosure, "isTrappingOnceClosure", "n",
+                       Special)
+
 /// getEnumTag: <T>(_: T) -> Builtin.Int32
 ///
 /// Given a dynamic generic value, unsafely assume it is an enum type and call

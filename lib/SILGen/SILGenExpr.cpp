@@ -2551,6 +2551,60 @@ RValue RValueEmitter::visitFunctionConversionExpr(FunctionConversionExpr *e,
   if (e->isWithoutActuallyDeiniting()) {
     ManagedValue original = SGF.emitRValueAsSingleValue(e->getSubExpr());
     SILType resultType = SGF.getLoweredType(destType);
+    // When an exactly-once closure may adopt a capture as its context, the
+    // result is a thunk whose context owns the original, so that dropping the
+    // result destroys the original, which traps.
+    if (isExactlyOnceSingleContextEnabled() &&
+        original.getType().castTo<SILFunctionType>()
+            ->getExtInfo()
+            .hasContext()) {
+      if (!isExactlyOnceConversionCheckEnabled())
+        return RValue(SGF, e,
+                      SGF.emitTransformedValue(e, original, srcType, destType));
+
+      // Every context but an adopted capture already traps when destroyed:
+      // convert those for free, and wrap only the others.
+      ASTContext &ctx = SGF.getASTContext();
+      Identifier builtinName = ctx.getIdentifier(
+          getBuiltinName(BuiltinValueKind::IsTrappingOnceClosure));
+      auto *builtinDecl = cast<FuncDecl>(getBuiltinValueDecl(ctx, builtinName));
+      SubstitutionMap subs =
+          SubstitutionMap::get(builtinDecl->getGenericSignature(),
+                               ArrayRef<Type>{srcType},
+                               ArrayRef<ProtocolConformanceRef>{});
+      SILValue traps = SGF.B.createBuiltin(
+          e, builtinName, SILType::getBuiltinIntegerType(1, ctx), subs,
+          {original.getValue()});
+      SILValue forwarded = original.forward(SGF);
+
+      SILBasicBlock *trapsBB = SGF.createBasicBlock();
+      SILBasicBlock *wrapBB = SGF.createBasicBlock();
+      SILBasicBlock *contBB = SGF.createBasicBlock();
+      SGF.B.createCondBranch(e, traps, trapsBB, wrapBB);
+
+      SGF.B.emitBlock(trapsBB);
+      SILValue converted = SGF.B.createConvertFunction(
+          e, forwarded, resultType,
+          ConvertFunctionInst::Kind::WithoutActuallyDeiniting);
+      SGF.B.createBranch(e, contBB, {converted});
+
+      SGF.B.emitBlock(wrapBB);
+      SILValue wrapped;
+      {
+        Scope scope(SGF.Cleanups, CleanupLocation(e));
+        wrapped = SGF.emitTransformedValue(
+                         e, SGF.emitManagedRValueWithCleanup(forwarded),
+                         srcType, destType)
+                      .ensurePlusOne(SGF, e)
+                      .forward(SGF);
+      }
+      SGF.B.createBranch(e, contBB, {wrapped});
+
+      SGF.B.emitBlock(contBB);
+      SILValue merged =
+          contBB->createPhiArgument(resultType, OwnershipKind::Owned);
+      return RValue(SGF, e, SGF.emitManagedRValueWithCleanup(merged));
+    }
     SILValue result = SGF.B.createConvertFunction(
         e, original.forward(SGF), resultType,
         ConvertFunctionInst::Kind::WithoutActuallyDeiniting);

@@ -399,7 +399,13 @@ bool Implementation::gatherUses(SILValue value) {
       // Likewise treat opening a borrowed existential as a full liveness use of
       // the existential: its payload is not part of the existential's type
       // tree, so we can't destructure through it.
+      //
+      // Likewise treat extracting the isolation of an `@isolated(any)`
+      // noncopyable function (an `@once` one being reabstracted) as a full
+      // liveness use: the isolation is copyable and isn't part of the
+      // function's type tree.
       if (isa<SwitchEnumInst>(nextUse->getUser()) ||
+          isa<FunctionExtractIsolationInst>(nextUse->getUser()) ||
           (isa<OpenExistentialValueInst>(nextUse->getUser()) &&
            isa<BeginBorrowInst>(nextUse->get()))) {
         SmallVector<TypeTreeLeafTypeRange, 2> leafRanges;
@@ -1122,7 +1128,8 @@ static void insertEndBorrowsForNonConsumingUse(Operand *op,
       return true;
     });
   } else if (isa<SwitchEnumInst>(op->getUser()) ||
-             isa<OpenExistentialValueInst>(op->getUser())) {
+             isa<OpenExistentialValueInst>(op->getUser()) ||
+             isa<FunctionExtractIsolationInst>(op->getUser())) {
     LLVM_DEBUG(llvm::dbgs() << "    -- Ending borrow for switch or opened "
                                "existential:\n"
                                "    ";
